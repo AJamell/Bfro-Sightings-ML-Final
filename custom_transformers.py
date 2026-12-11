@@ -2,7 +2,12 @@ import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.cluster import KMeans
+from sklearn.compose import ColumnTransformer
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.impute import SimpleImputer
 from sklearn.metrics.pairwise import rbf_kernel
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 
 sight_words = r"\b(?:see|saw|seen|seeing|look|looked|looking|watch|watched|watching|spot|spotted|stare|stared|staring|observe|observed)\b"
 sound_words = r"\b(?:hear|heard|hearing|sound|sounds|sounded|scream\w*|howl\w*|knock\w*|whoop\w*|growl\w*|yell\w*|nois\w*)\b"
@@ -125,3 +130,40 @@ class ClusterSimilarity(BaseEstimator, TransformerMixin):
 
     def get_feature_names_out(self, input_features=None):
         return np.array([f"hotspot_{i}_similarity" for i in range(self.n_clusters)], dtype=object)
+
+
+def make_preprocessor():
+    text_pipeline = Pipeline([
+        ("impute", SimpleImputer(strategy="constant", fill_value="")),
+        ("flatten", FunctionTransformer(np.ravel)),
+        ("tfidf", TfidfVectorizer()),
+    ])
+
+    numeric_pipeline = Pipeline([
+        ("impute", SimpleImputer(strategy="median")),
+        ("scale", StandardScaler()),
+    ])
+
+    category_pipeline = Pipeline([
+        ("impute", SimpleImputer(strategy="constant", fill_value="Unknown")),
+        ("encode", OneHotEncoder(handle_unknown="ignore")),
+    ])
+
+    see_hear_pipeline = Pipeline([
+        ("score", SeeHearScore()),
+        ("scale", StandardScaler()),
+    ])
+
+    hotspot_pipeline = Pipeline([
+        ("fix_longitude", FunctionTransformer(fix_longitude, feature_names_out="one-to-one")),
+        ("similarity", ClusterSimilarity(n_clusters=8, gamma=0.1, random_state=42)),
+    ])
+
+    return ColumnTransformer([
+        ("narrative", text_pipeline, ["observed"]),
+        ("see_hear", see_hear_pipeline, ["observed"]),
+        ("phrases", PhraseFeatures(), ["observed"]),
+        ("numeric", numeric_pipeline, ["elevation_m", "temperature_mid"]),
+        ("hotspots", hotspot_pipeline, ["latitude", "longitude"]),
+        ("categorical", category_pipeline, ["state", "season"]),
+    ], remainder="drop")
